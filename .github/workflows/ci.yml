@@ -1,0 +1,48 @@
+name: CI
+
+# Build + unit-test the IM server on every push and PR to main.
+# Keeps the feedback loop tight: config, build (tests on), ctest.
+# We deliberately do NOT try to stand up MySQL/Redis/Kafka in CI — the
+# unit tests target the pure pieces (Buffer, Codec, MessageDispatcher,
+# SessionManager) that have no external deps.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install build deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build pkg-config \
+            libprotobuf-dev protobuf-compiler \
+            libmysqlclient-dev libhiredis-dev
+          # librdkafka is optional — the project builds a no-op stub if absent.
+          sudo apt-get install -y --no-install-recommends librdkafka-dev || true
+
+      - name: Cache FetchContent (GoogleTest)
+        uses: actions/cache@v4
+        with:
+          path: build/_deps
+          key: ${{ runner.os }}-deps-${{ hashFiles('tests/CMakeLists.txt') }}
+
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DBUILD_TESTING=ON
+
+      - name: Build
+        run: cmake --build build -j
+
+      - name: Run tests
+        working-directory: build
+        run: ctest --output-on-failure --schedule-random

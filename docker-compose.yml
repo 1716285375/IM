@@ -1,0 +1,114 @@
+# One-command spin-up of the full im-server stack:
+#
+#   docker compose up --build
+#
+# Brings up MySQL + Redis + Kafka (KRaft mode, no Zookeeper) and the two
+# Go-style binaries (im-server and im-consumer), both built from the
+# repo root Dockerfile.  Clients connect to localhost:18080 and scrape
+# Prometheus on localhost:19090.
+#
+# Notes:
+#   * The MySQL container initialises itself from sql/schema.sql via the
+#     docker-entrypoint-initdb.d convention; the 3 demo users (alice,
+#     bob, carol) are seeded automatically.
+#   * Kafka uses the bitnami image in KRaft mode so we don't need a
+#     separate Zookeeper service.  The single broker is id 0.
+#   * Healthchecks on mysql / redis / kafka gate im-server startup so we
+#     don't race them.  im-server itself only ever "WARN: service not
+#     available" if a backend disappears mid-flight — it doesn't fail the
+#     container.
+#
+# To tear down + wipe data:   docker compose down -v
+# To rebuild just the server: docker compose build im-server
+# To scrape metrics:          curl http://localhost:19090/metrics
+# To run the smoke test:      python3 scripts/smoke_chat.py 127.0.0.1 18080
+
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: im-mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: rootpw
+      MYSQL_DATABASE: im_db
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./sql/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-prootpw"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    container_name: im-redis
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  kafka:
+    image: bitnami/kafka:3.6
+    container_name: im-kafka
+    environment:
+      # KRaft mode — single-node controller+broker, no Zookeeper needed.
+      KAFKA_CFG_NODE_ID: "0"
+      KAFKA_CFG_PROCESS_ROLES: "controller,broker"
+      KAFKA_CFG_CONTROLLER_QUORUM_VOTERS: "0@kafka:9093"
+      KAFKA_CFG_LISTENERS: "PLAINTEXT://:9092,CONTROLLER://:9093"
+      KAFKA_CFG_ADVERTISED_LISTENERS: "PLAINTEXT://kafka:9092"
+      KAFKA_CFG_CONTROLLER_LISTENER_NAMES: "CONTROLLER"
+      KAFKA_CFG_LISTENER_SECURITY_PROTOCOL_MAP: "CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT"
+      KAFKA_CFG_INTER_BROKER_LISTENER_NAME: "PLAINTEXT"
+      KAFKA_CFG_AUTO_CREATE_TOPICS_ENABLE: "true"
+      ALLOW_PLAINTEXT_LISTENER: "yes"
+    ports:
+      - "9092:9092"
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/bitnami/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+  im-server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: im-server:latest
+    container_name: im-server
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    ports:
+      - "18080:18080"   # chat TCP
+      - "19090:19090"   # prometheus scrape
+    volumes:
+      - ./docker/config.json:/etc/im-server/config.json:ro
+    command: ["/usr/local/bin/im-server", "/etc/im-server/config.json"]
+    restart: unless-stopped
+
+  im-consumer:
+    image: im-server:latest
+    container_name: im-consumer
+    depends_on:
+      im-server:
+        condition: service_started
+    volumes:
+      - ./docker/config.json:/etc/im-server/config.json:ro
+    command: ["/usr/local/bin/im-consumer", "/etc/im-server/config.json"]
+    restart: unless-stopped
+
+volumes:
+  mysql-data:

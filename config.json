@@ -1,0 +1,26 @@
+{
+    "server": {
+        "port": 18080,
+        "thread_num": 4
+    },
+    "redis": {
+        "host": "127.0.0.1",
+        "port": 6379
+    },
+    "mysql": {
+        "host": "127.0.0.1",
+        "port": 3308,
+        "user": "root",
+        "password": "5408",
+        "database": "im_db",
+        "pool_size": 8
+    },
+    "kafka": {
+        "brokers": "127.0.0.1:9092",
+        "topic": "im_messages"
+    },
+    "log": {
+        "level": "DEBUG",
+        "file": "im-server.log"
+    }
+}

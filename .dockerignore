@@ -1,0 +1,30 @@
+# Build artefacts
+build/
+out/
+cmake-build-*/
+
+# IDE / scratch
+.vscode/
+.idea/
+.claude/
+.cursorrules
+.windsurfrules
+.opencode.json
+.mcp.json
+.kiro/
+
+# Logs & local runtime output
+*.log
+im-server*.log
+
+# Python bytecode
+scripts/__pycache__/
+*.pyc
+
+# Git (we only need the working tree for the build)
+.git/
+.github/workflows/ci.yml.bak
+
+# The README, license, and compose file don't need to ship into the
+# container image — they're only useful on the host.
+docker-compose.yml

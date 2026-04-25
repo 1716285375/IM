@@ -1,0 +1,27 @@
+{
+    "server": {
+        "port": 18080,
+        "thread_num": 4,
+        "metrics_port": 19090
+    },
+    "redis": {
+        "host": "redis",
+        "port": 6379
+    },
+    "mysql": {
+        "host": "mysql",
+        "port": 3306,
+        "user": "root",
+        "password": "rootpw",
+        "database": "im_db",
+        "pool_size": 8
+    },
+    "kafka": {
+        "brokers": "kafka:9092",
+        "topic": "im_messages"
+    },
+    "log": {
+        "level": "INFO",
+        "file": "/tmp/im.log"
+    }
+}

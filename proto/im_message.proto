@@ -1,0 +1,140 @@
+syntax = "proto3";
+
+package im;
+
+// Message type IDs used in the wire-format header
+enum MsgType {
+    MSG_UNKNOWN       = 0;
+    LOGIN_REQ         = 1;
+    LOGIN_RSP         = 2;
+    LOGOUT_REQ        = 3;
+    HEARTBEAT         = 4;
+    SINGLE_CHAT       = 10;
+    GROUP_CHAT        = 11;
+    MSG_ACK           = 20;
+    MSG_READ          = 21;
+    PULL_OFFLINE_REQ  = 30;
+    PULL_OFFLINE_RSP  = 31;
+}
+
+// ---- Auth ----
+
+message LoginReq {
+    string username    = 1;
+    string token       = 2;      // empty on password login; non-empty on token login
+    string password    = 3;      // empty on token login
+    string device_type = 4;      // "android", "ios", "desktop"
+}
+
+message LoginRsp {
+    bool   success  = 1;
+    uint64 uid      = 2;
+    string token    = 3;         // newly issued token (if password login)
+    string reason   = 4;         // failure reason
+}
+
+message LogoutReq {
+    uint64 uid = 1;
+}
+
+message Heartbeat {
+    uint64 uid       = 1;
+    int64  timestamp = 2;
+}
+
+// ---- Chat ----
+//
+// Both SingleChatMsg and GroupChatMsg serve two purposes:
+//   1. client  -> server request  (only from_uid + peer + content + client_msg_id set)
+//   2. server  -> peer push       (msg_id + timestamp filled in by server)
+// client_msg_id is opaque to the server; it is echoed back in MsgAck.status.
+
+message SingleChatMsg {
+    uint64 msg_id        = 1;    // server-assigned; 0 on outgoing request
+    uint64 from_uid      = 2;
+    uint64 to_uid        = 3;
+    string content       = 4;
+    int32  content_type  = 5;    // 1=text 2=image 3=file
+    int64  timestamp     = 6;    // epoch ms
+    string client_msg_id = 7;    // sender-local id for correlating MsgAck
+}
+
+message GroupChatMsg {
+    uint64 msg_id        = 1;
+    uint64 from_uid      = 2;
+    uint64 group_id      = 3;
+    string content       = 4;
+    int32  content_type  = 5;
+    int64  timestamp     = 6;
+    string client_msg_id = 7;
+}
+
+// ---- ACK ----
+
+message MsgAck {
+    uint64 msg_id        = 1;    // server-assigned msgId
+    uint64 from_uid      = 2;    // original sender (for read receipts)
+    string client_msg_id = 3;    // echoes sender's local id
+    // status values:
+    //   "sent"      — server accepted the message and live-pushed it (server → sender)
+    //   "stored"    — recipient was offline; message is in the offline queue (server → sender)
+    //   "failed"    — retries exhausted; message was dropped into offline queue
+    //                  as last-ditch fallback (server → sender, after ~7.5 s)
+    //   "read"      — the reader marked this message read (server → sender; reader_uid set)
+    //   "delivered" — receiver confirms it got the pushed frame; tells the
+    //                  server to stop retrying (client → server, after receiving
+    //                  a SINGLE_CHAT push)
+    string status        = 4;
+    uint64 reader_uid    = 5;    // populated on status="read"
+}
+
+message MsgRead {
+    uint64 msg_id   = 1;
+    uint64 from_uid = 2;
+    uint64 to_uid   = 3;
+}
+
+// ---- Kafka persistence event ----
+// Produced by ChatHandler, consumed by im-consumer.
+// For SINGLE/GROUP events, peer_id = to_uid/group_id and content carries
+// the message text. For READ events, from_uid is the original sender,
+// peer_id is unused (0), reader_uid identifies who read msg_id, and
+// epoch_ms is when they read it. content is empty on READ events.
+message ChatEvent {
+    enum Kind {
+        SINGLE = 0;
+        GROUP  = 1;
+        READ   = 2;
+    }
+    Kind   kind       = 1;
+    uint64 msg_id     = 2;
+    uint64 from_uid   = 3;
+    uint64 peer_id    = 4;       // to_uid (single) or group_id (group); 0 on READ
+    int64  epoch_ms   = 5;
+    string content    = 6;
+    uint64 reader_uid = 7;       // populated on Kind=READ; 0 otherwise
+}
+
+// ---- Offline ----
+//
+// Per-recipient offline queue stores serialized OfflineMessage bytes so the
+// same queue can hold both single-chat pushes and group-chat pushes without
+// ambiguity.
+
+message OfflineMessage {
+    oneof payload {
+        SingleChatMsg single = 1;
+        GroupChatMsg  group  = 2;
+    }
+}
+
+message PullOfflineReq {
+    uint64 uid          = 1;
+    uint64 last_msg_id  = 2;     // cursor for paging
+    int32  limit        = 3;
+}
+
+message PullOfflineRsp {
+    repeated OfflineMessage messages = 1;
+    bool   has_more                  = 2;
+}
